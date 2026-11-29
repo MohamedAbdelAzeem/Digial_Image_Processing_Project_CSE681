@@ -1,0 +1,17 @@
+{
+  "git": {
+    "commit": "bb63a0a67f2e1c5fa39b555a2b4215ea797645f7",
+    "uncommitted_changes": false
+  },
+  "python": "3.10.22",
+  "torch": "2.13.0",
+  "compressai": "1.2.8",
+  "train_data": {
+    "image_count": 800,
+    "sha256": "57577d568bc5d4f70ac4a1ad7e2b6eca07d4423aa5a6f017e6235e478ac15655"
+  },
+  "valid_data": {
+    "image_count": 100,
+    "sha256": "24020f51eae4b66dad713646df8b2fc1855052053b23ff05d000dbd576196bea"
+  }
+}
