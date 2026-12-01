@@ -40,9 +40,12 @@ and headline your single most important preliminary result.}
 
 \section{Recap}
 \label{sec:recap}
-\sectionauthor{Mohamed}
-\todo{1 paragraph: problem, baseline, dataset -- carried over from M1, updated if scope
-changed.}
+Our project looks at whether a learned image compressor can beat JPEG while staying
+small enough to train on a regular laptop. We are using a reduced-width scale-hyperprior
+model and training it with $256\times256$ image crops from DIV2K. We compare it with
+JPEG as a conventional baseline, then evaluate the results on the Kodak images using
+bits per pixel (BPP), peak signal-to-noise ratio (PSNR), and multi-scale structural similarity (MS-SSIM). We also use published ELIC results as a point
+of reference; Tecnick is an additional evaluation dataset if time allows.
 
 \section{Implementation Status}
 \label{sec:status}
