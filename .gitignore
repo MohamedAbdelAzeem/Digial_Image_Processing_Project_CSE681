@@ -12,6 +12,11 @@ report.blg
 report.aux
 report.bbl
 /data/*
+*.aux
+*.log
+*.out
+*.blg
+*.bbl
 
 # Generated training and evaluation artifacts
 results/
