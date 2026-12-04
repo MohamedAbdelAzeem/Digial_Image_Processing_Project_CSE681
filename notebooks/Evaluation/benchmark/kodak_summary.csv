@@ -1,0 +1,12 @@
+experiment,codec,size_definition,avg_bpp,avg_psnr_db,avg_ms_ssim,avg_encode_time_ms,avg_decode_time_ms,avg_compressed_bytes
+full_reduced_cpu-20261126-204048,full_reduced_cpu-20261126-204048,sh01_complete_bitstream_including_header,0.339220,27.410186,0.943641,370.954710,486.624912,16673.333333
+full_reduced_cpu_2-20261127-041550,full_reduced_cpu_2-20261127-041550,sh01_complete_bitstream_including_header,0.518216,28.545001,0.958321,351.530415,505.413340,25471.333333
+full_reduced_cpu_3-20261127-140847,full_reduced_cpu_3-20261127-140847,sh01_complete_bitstream_including_header,0.240245,27.127317,0.931841,365.063943,500.602884,11808.500000
+full_reduced_cpu_4-20261127-211444,full_reduced_cpu_4-20261127-211444,sh01_complete_bitstream_including_header,0.705566,29.119338,0.965867,424.737922,520.212538,34680.000000
+full_reduced_cpu_5-20261129-222818,full_reduced_cpu_5-20261129-222818,sh01_complete_bitstream_including_header,0.796000,28.519070,0.964259,349.439881,546.043141,39125.000000
+jpeg-q10,jpeg-q10,actual_jpeg_file_bytes,0.326589,26.671820,0.894242,1.796768,2.296012,16052.500000
+jpeg-q20,jpeg-q20,actual_jpeg_file_bytes,0.508269,29.144545,0.945673,1.703743,2.199141,24982.458333
+jpeg-q30,jpeg-q30,actual_jpeg_file_bytes,0.659793,30.491473,0.963152,2.133229,2.714705,32430.125000
+jpeg-q50,jpeg-q50,actual_jpeg_file_bytes,0.905521,32.173816,0.976875,2.079485,2.970052,44508.166667
+jpeg-q70,jpeg-q70,actual_jpeg_file_bytes,1.238758,33.916748,0.984720,2.037698,2.817926,60887.416667
+jpeg-q90,jpeg-q90,actual_jpeg_file_bytes,2.346323,38.033973,0.993289,2.713203,4.101755,115326.458333
