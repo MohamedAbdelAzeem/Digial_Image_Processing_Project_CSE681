@@ -81,16 +81,16 @@ Our method uses a compact ScaleHyperprior~\citep{balle2018scalehyperprior} with 
 \FloatBarrier
 \Needspace{8\baselineskip}
 \section{Preliminary Results}\label{sec:results}
-Five trained reduced-width scale-hyperprior checkpoints were evaluated using the same Kodak protocol as the JPEG baseline. The labels M1--M5 refer to the original checkpoint identifiers in the archived CSV, not to increasing bitrate or model complexity. The ten selected operating points correspond to 240 expected image-level evaluations on Kodak-24. The analysis below uses the available aggregate measurements.
+Five trained reduced-width scale-hyperprior checkpoints were evaluated using the same Kodak protocol as the JPEG baseline. The labels M1--M5 follow the recorded training-run sequence, not increasing bitrate or model complexity; the corresponding training $\lambda$ values are listed in Table~\ref{tab:prelim}. The ten selected operating points correspond to 240 expected image-level evaluations on Kodak-24. The analysis below uses the available aggregate measurements.
 \begin{table}[H]\centering\small
 \caption{Reported learned-codec results on Kodak-24. JPEG reference values are in Table~\ref{tab:jpeg-m2}.}\label{tab:prelim}
-\begin{tabular}{lrrrrr}\toprule
-Method & BPP & PSNR (dB) & MS-SSIM & Enc. (ms) & Dec. (ms) \\\midrule
-M1 & 0.3392 & 27.41 & 0.9436 & 370.95 & 486.62 \\
-M2 & 0.5182 & 28.55 & 0.9583 & 351.53 & 505.41 \\
-M3 & 0.2402 & 27.13 & 0.9318 & 365.06 & 500.60 \\
-M4 & 0.7056 & 29.12 & 0.9659 & 424.74 & 520.21 \\
-M5 & 0.7960 & 28.52 & 0.9643 & 349.44 & 546.04 \\\bottomrule
+\begin{tabular}{lrrrrrr}\toprule
+Method & $\lambda$ & BPP & PSNR (dB) & MS-SSIM & Enc. (ms) & Dec. (ms)\\\midrule
+M1 & 0.0067 & 0.3392 & 27.41 & 0.9436 & 370.95 & 486.62 \\
+M2 & 0.0130 & 0.5182 & 28.55 & 0.9583 & 351.53 & 505.41 \\
+M3 & 0.0035 & 0.2402 & 27.13 & 0.9318 & 365.06 & 500.60 \\
+M4 & 0.0250 & 0.7056 & 29.12 & 0.9659 & 424.74 & 520.21 \\
+M5 & 0.0483 & 0.7960 & 28.52 & 0.9643 & 349.44 & 546.04 \\\bottomrule
 \end{tabular}\end{table}
 \FloatBarrier
 \Needspace{8\baselineskip}
