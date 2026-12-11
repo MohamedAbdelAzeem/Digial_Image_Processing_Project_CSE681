@@ -1,0 +1,33 @@
+name: Build Milestone 2 PDF
+on:
+  push:
+    branches: ['student-c/evaluation']
+    paths: ['report_m2.tex', 'references.bib', '.github/workflows/build-m2-pdf.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.repository == 'Ziad-cyber/Digial_Image_Processing_Project_CSE681' && github.ref == 'refs/heads/student-c/evaluation'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LaTeX
+        run: sudo apt-get update && sudo apt-get install -y latexmk texlive-latex-extra texlive-pictures texlive-fonts-recommended
+      - name: Compile
+        run: latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error report_m2.tex
+      - name: Check PDF
+        run: test -s report_m2.pdf && pdfinfo report_m2.pdf
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: milestone-2-pdf
+          path: report_m2.pdf
+      - name: Commit PDF
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- report_m2.pdf
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Build Milestone 2 PDF from LaTeX'
+          git push origin HEAD:student-c/evaluation
