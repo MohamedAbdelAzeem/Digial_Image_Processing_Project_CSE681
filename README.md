@@ -171,6 +171,34 @@ the run. Checkpoints are saved after validation at the end of each epoch or agit
 completed step-limited partial epoch. An interruption loses progress since the
 last checkpoint; if none exists yet, the run cannot be resumed.
 
+## Evaluate checkpoints
+
+With `dip-project1` active, evaluate a checkpoint and JPEG on the DIV2K validation
+set from the repository root:
+
+```powershell
+python -m scripts.evaluate --image-dir data/DIV2K_valid_HR --checkpoint "runs/<run-folder>/checkpoints/best.pt" --jpeg-quality 10 20 30 50 70 --plot
+```
+
+Replace `<run-folder>` with your run folder. Repeat `--checkpoint` to compare
+multiple models, or omit it for JPEG only. For a quick synthetic JPEG check, use
+`python -m scripts.evaluate --image-mode smoke --jpeg-quality 50 --repeats 1 --warmup 0`.
+See `python -m scripts.evaluate --help` for image modes and other options. Only use
+Kodak or Tecnick for final evaluation, not training or model selection.
+
+Results are written under `results/evaluation/<dataset>/<experiment-id>/`, with a
+manifest, per-codec `per_image_results.csv` and `summary.csv`, and, by default,
+bitstreams and reconstructed images. `--plot` also generates PSNR/BPP and
+MS-SSIM/BPP plots. The evaluator measures actual JPEG or complete SH01 bytes,
+8-bit RGB PSNR, MS-SSIM, and CPU encoding/decoding times. Identical runs resume
+completed images; changes to source, inputs, checkpoints or settings produce a
+different experiment ID. The optional CompressAI reference counts entropy strings
+only, not complete serialized files. The plotter connects all learned checkpoints,
+so do not interpret mixed architectures as a single rate-distortion curve. This
+evaluation command does not compute BD-rate. The integrated environment uses the
+versions in `environment.yml`, not necessarily the standalone notebook's original
+pinned versions.
+
 ## Render the report template
 
 Following the course guide, install [TeX Live](https://www.tug.org/texlive/)

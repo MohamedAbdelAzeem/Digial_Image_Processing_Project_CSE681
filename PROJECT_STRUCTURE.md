@@ -23,10 +23,10 @@ Digial_Image_Processing_Project_CSE681/
 │   ├── base.yaml                   # [exists] Shared defaults
 │   ├── smoke_test.yaml             # [exists] Bounded 20-step feasibility pilot on the GPU
 │   └── experiments/                #   One-change-at-a-time model variants
-│       ├── small.yaml              #   [planned: Stage 6] Compact reference model
-│       ├── narrow.yaml             #   [exists] N=24, M inherited from base
-│       ├── wide.yaml               #   [exists] N=48, M inherited from base
-│       └── small_latent.yaml       #   [planned: Stage 6] Reduced latent channels M only
+│       ├── full_reduced_cpu*.yaml  #   [exists] CPU training variants
+│       ├── full_reduced_gpu.yaml   #   [exists] GPU training variant
+│       ├── pilot_64.yaml           #   [exists] Pilot configuration
+│       └── pilot_gpu.yaml          #   [exists] GPU pilot configuration
 │
 ├── src/                            # Reusable project implementation
 │   ├── settings.py                 # [exists] Validated ExperimentSettings and YAML config loading
@@ -51,23 +51,28 @@ Digial_Image_Processing_Project_CSE681/
 │   │   ├── inference.py            # [exists] Checkpoint loading, image round trip, and trial bitstream
 │   │   └── bitstream.py            # [planned: evaluation] Further bitstream tooling
 │   │
-│   ├── evaluation/                 # [planned: evaluation] Shared metrics and benchmark protocol
+│   ├── evaluation/                 # [exists] Shared evaluation and benchmark protocol
+│   │   ├── adapters/               #   JPEG, project codec and CompressAI adapters
+│   │   ├── config.py               #   Evaluation defaults
+│   │   ├── dataset_loader.py       #   Image selection and smoke dataset
+│   │   ├── model_registry.py       #   Checkpoint selection
+│   │   ├── evaluator.py            #   Per-image metrics, timing and resumable CSV output
 │   │   ├── metrics.py              #   PSNR, MS-SSIM, actual-byte BPP
-│   │   ├── benchmark.py            #   Per-image evaluation and CSV output
-│   │   ├── timing.py               #   Repeatable timing measurements
-│   │   └── analysis.py             #   Rate-distortion and complexity analysis
+│   │   └── plots.py                #   Rate-distortion plots
 │   │
 │   └── reporting/
 │       └── report.py               # [planned: evaluation] Plots and LaTeX tables
 │
 ├── scripts/                        # Thin command-line entry points
 │   ├── train.py                    #   [exists] Start or resume a configured run
-│   └── evaluate.py                 #   [planned: evaluation] Evaluate a checkpoint on a test set
+│   ├── evaluate.py                 #   [exists] Evaluate selected checkpoints and JPEG
+│   └── plot_runs.py                #   [exists] Plot training histories
 │
 ├── tests/                          # [exists] Fast checks; default tests use synthetic data
 │   ├── README.md
 │   ├── test_dataset.py
 │   ├── test_download_data.py
+│   ├── test_evaluation.py
 │   ├── test_integration_hyperprior.py
 │   ├── test_jpeg_baseline.py
 │   └── test_run.py
@@ -77,6 +82,7 @@ Digial_Image_Processing_Project_CSE681/
 │   │   ├── codec_image_trial.ipynb # [exists] Checkpoint-based image codec trial
 │   │   └── scale_hyperprior_one_training_step.ipynb
 │   └── Evaluation/
+│       ├── LIC_Colab_Refactored_v3.3.ipynb  # Legacy standalone notebook
 │       └── Student_C_JPEG_Baseline_Annotated (1).ipynb
 │
 ├── references/
@@ -91,12 +97,12 @@ Digial_Image_Processing_Project_CSE681/
 │       ├── logs/train.log          #   [exists] Training and validation log
 │       └── summary.json            #   [exists] Step time, peak memory, validation, codec check, history
 │
-└── results/                        # [planned: evaluation] Generated; ignored by Git
-    └── <benchmark_id>/
-        ├── per_image.csv
-        ├── summary.csv
-        ├── figures/
-        └── provenance.json
+└── results/                        # [exists] Generated; ignored by Git
+    └── evaluation/<dataset>/<experiment-id>/
+        ├── manifest.json
+        ├── <codec>/per_image_results.csv
+        ├── <codec>/summary.csv
+        └── visualization_v3/        # Optional plots and combined summaries
 ```
 
 ## Data
@@ -121,12 +127,9 @@ Available now:
 python -m pytest tests -q
 python -m scripts.train --config configs/smoke_test.yaml --data-root data
 python -m scripts.train --resume runs/<run> --set max_epochs=5
+python -m scripts.evaluate --image-mode smoke --jpeg-quality 50 --repeats 1 --warmup 0
 cd src
 python -m data.download_data --data-root "D:/datasets/dip"
 ```
 
-Planned (evaluation; update to the real arguments when implemented):
-
-```powershell
-python -m scripts.evaluate --checkpoint runs/<run>/checkpoints/latest.pt --dataset kodak
-```
+For checkpoint and dataset options, run `python -m scripts.evaluate --help`.

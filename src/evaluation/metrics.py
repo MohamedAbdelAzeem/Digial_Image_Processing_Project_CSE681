@@ -27,7 +27,7 @@ def calculate_ms_ssim(original: Image.Image, reconstructed: Image.Image) -> floa
     except ImportError as exc:
         raise ImportError(
             "MS-SSIM requires PyTorch and pytorch-msssim. "
-            "Install using: pip install 'lic-eval[learned]'"
+            "Update the dip-project1 environment from environment.yml."
         ) from exc
 
     x = np.array(_rgb_array(original), copy=True)

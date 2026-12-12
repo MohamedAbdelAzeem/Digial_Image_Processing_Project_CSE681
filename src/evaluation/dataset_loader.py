@@ -1,18 +1,21 @@
 from pathlib import Path
 import numpy as np
 from PIL import Image
-import config
+from data.paths import KODAK_DIR
+from . import config
 
 def load_dataset(WORK):
     if config.IMAGE_MODE == 'smoke':
-        images_dir = WORK / 'smoke_images'
-        images_dir.mkdir(exist_ok=True)
+        images_dir = Path(config.RESULTS_ROOT) / 'smoke_images'
+        images_dir.mkdir(parents=True, exist_ok=True)
         y, x = np.mgrid[0:256, 0:256]
         for i in range(2):
             arr = np.stack([x, y, (x+y+i*60)%256], axis=-1).astype(np.uint8)
             Image.fromarray(arr).save(images_dir / f'smoke_{i}.png')
-    elif config.IMAGE_MODE in ('kodak', 'custom'):
-        images_dir = WORK / 'data' / config.IMAGE_MODE
+    elif config.IMAGE_MODE == 'kodak':
+        images_dir = KODAK_DIR
+    elif config.IMAGE_MODE == 'custom':
+        images_dir = WORK / 'data' / 'custom'
     elif config.IMAGE_MODE == 'folder':
         images_dir = Path(config.IMAGE_FOLDER)
     else:

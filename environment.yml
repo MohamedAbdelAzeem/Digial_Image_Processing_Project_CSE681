@@ -1,6 +1,7 @@
 name: dip-project1
 channels:
   - conda-forge
+# Shared training and evaluation dependencies; no separate evaluation environment is required.
 dependencies:
   - python=3.10
   - numpy<2

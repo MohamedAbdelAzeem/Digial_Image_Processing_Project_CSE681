@@ -1,6 +1,7 @@
 import sys, dataclasses
 import torch
-import config
+from pathlib import Path
+from . import config
 
 def select_models(WORK, REPO):
     if not config.ENABLE_LEARNED:
@@ -20,6 +21,11 @@ def select_models(WORK, REPO):
         selected = [('random', path)]
     elif config.MODEL_RUN == 'ALL':
         selected = [(p.parents[1].name, p) for p in sorted(REPO.glob('runs/*/checkpoints/best.pt'))]
+    elif isinstance(config.MODEL_RUN, list) and config.MODEL_RUN and all(
+        isinstance(path, Path) for path in config.MODEL_RUN
+    ):
+        selected = [(path.parent.parent.name if path.parent.name == 'checkpoints' else path.stem, path)
+                    for path in config.MODEL_RUN]
     else:
         known = ['full_reduced_cpu-20261126-204048', 'full_reduced_cpu_2-20261127-041550', 'full_reduced_cpu_3-20261127-140847', 'full_reduced_cpu_4-20261127-211444', 'full_reduced_cpu_5-20261129-222818']
         ids = config.MODEL_RUN
@@ -31,4 +37,6 @@ def select_models(WORK, REPO):
     for _, p in selected:
         if not p.is_file():
             raise FileNotFoundError(p)
+    if len({name for name, _ in selected}) != len(selected):
+        raise ValueError('Selected checkpoint names must be unique')
     return selected
