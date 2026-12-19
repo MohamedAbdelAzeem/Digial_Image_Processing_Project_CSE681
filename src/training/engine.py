@@ -2,6 +2,7 @@
 
 import itertools
 import logging
+import math
 import random
 import time
 from pathlib import Path
@@ -17,17 +18,19 @@ from torch.utils.data import DataLoader
 from data.dataset import DIV2KDataset
 from data.paths import DIV2K_DIR, DIV2K_VALID_DIR
 from models.hyperprior import build_scale_hyperprior
-from settings import ExperimentSettings
+from settings import ExperimentSettings, validate_positive_number
 from training.checkpoint import (
+    check_resume_checkpoint,
     collect_provenance,
     load_checkpoint,
     restore_checkpoint,
     save_checkpoint,
 )
+from training.stability import NumericalFailure, ValidationHealth
 
 logger = logging.getLogger(__name__)
 
-TRAIN_METRICS = ("loss", "bpp_loss", "mse_loss", "aux_loss")
+TRAIN_METRICS = ("loss", "bpp_loss", "mse_loss", "aux_loss", "main_grad_norm", "aux_grad_norm")
 
 # Training component builder: creates optimizers and rate-distortion criterion based on model and settings.
 def build_training_components(
@@ -57,14 +60,32 @@ def build_training_components(
     return optimizer, aux_optimizer, criterion
 
 
+def _check_gradients(optimizer: Optimizer, name: str, max_norm: float | None = None) -> Tensor:
+    """Check this optimizer's gradients and return their L2 norm before any clipping."""
+    parameters = [
+        parameter for group in optimizer.param_groups for parameter in group["params"]
+        if parameter.grad is not None
+    ]
+    norm = torch.nn.utils.get_total_norm([parameter.grad for parameter in parameters])
+    if not torch.isfinite(norm):
+        raise FloatingPointError(f"Non-finite {name} gradient norm: {norm.item()}")
+    if max_norm is not None and norm.item() > max_norm:
+        torch.nn.utils.clip_grads_with_norm_(parameters, max_norm, norm)
+    return norm
+
+
 def train_one_step(
     model: ScaleHyperprior,
     batch: Tensor,
     optimizer: Optimizer,
     aux_optimizer: Optimizer,
     criterion: RateDistortionLoss,
+    *,
+    max_grad_norm: float | None = None,
 ) -> dict[str, Tensor]:
-    """Apply one rate-distortion update and the entropy-bottleneck auxiliary update."""
+    """Apply both updates, optionally limiting only the rate-distortion gradient norm."""
+    if max_grad_norm is not None:
+        validate_positive_number("max_grad_norm", max_grad_norm)
 
     batch = batch.to(next(model.parameters()).device, non_blocking=True)
     model.train() # Set model to training mode for the main and auxiliary updates
@@ -75,10 +96,12 @@ def train_one_step(
     losses = criterion(output, batch) # Compute rate-distortion loss
 
     # Check for non-finite main loss before backpropagation
-    if not torch.isfinite(losses["loss"]).all():
-        raise FloatingPointError("Non-finite rate-distortion loss")
+    for metric, value in losses.items():
+        if not torch.isfinite(value).all():
+            raise FloatingPointError(f"Non-finite training metric: {metric}")
     
     losses["loss"].backward() # Backpropagate main loss
+    main_grad_norm = _check_gradients(optimizer, "main", max_grad_norm)
     optimizer.step() # Update main parameters
 
     aux_optimizer.zero_grad(set_to_none=True) # Reset gradients for auxiliary optimizer before computing aux loss
@@ -87,11 +110,13 @@ def train_one_step(
         raise FloatingPointError("Non-finite auxiliary loss")
     
     aux_loss.backward() # Backpropagate auxiliary loss
+    aux_grad_norm = _check_gradients(aux_optimizer, "auxiliary")
     aux_optimizer.step() # Update auxiliary parameters
-
 
     result = {name: value.detach() for name, value in losses.items()}
     result["aux_loss"] = aux_loss.detach()
+    result["main_grad_norm"] = main_grad_norm
+    result["aux_grad_norm"] = aux_grad_norm
     result["x_hat"] = output["x_hat"].detach()
     return result
 
@@ -108,14 +133,19 @@ def validate(
     totals = {"loss": 0.0, "bpp_loss": 0.0, "mse_loss": 0.0}
     image_count = 0
     device = next(model.parameters()).device
-    with torch.no_grad():
-        for batch in loader:
-            batch = batch.to(device, non_blocking=True)
-            losses = criterion(model(batch), batch)
-            for name in totals:
-                totals[name] += losses[name].item() * len(batch)
-            image_count += len(batch)
-    model.train(was_training)
+    try:
+        with torch.no_grad():
+            for batch in loader:
+                batch = batch.to(device, non_blocking=True)
+                losses = criterion(model(batch), batch)
+                for name in totals:
+                    value = losses[name].item()
+                    if not math.isfinite(value):
+                        raise FloatingPointError(f"Non-finite validation metric: {name}={value}")
+                    totals[name] += value * len(batch)
+                image_count += len(batch)
+    finally:
+        model.train(was_training)
     return {name: total / image_count for name, total in totals.items()}
 
 
@@ -128,6 +158,7 @@ def train(
     checkpoint_path: str | Path | None = None,
     best_checkpoint_path: str | Path | None = None,
     resume_from: str | Path | None = None,
+    epoch_callback=None,
 ) -> tuple[ScaleHyperprior, list[dict[str, float]]]:
     """Train from scratch until a step or epoch limit, validating after each epoch.
 
@@ -199,10 +230,12 @@ def train(
         logger.info("Device: %s", torch.cuda.get_device_name(device))
 
     last_epoch, step, history = 0, 0, []
+    health = ValidationHealth()
     best_validation_loss, best_epoch = float("inf"), 0
     best_checkpoint_path = Path(best_checkpoint_path) if best_checkpoint_path is not None else None
     if resume_from is not None:
         resume_checkpoint = load_checkpoint(resume_from)
+        health = check_resume_checkpoint(resume_checkpoint, settings)
         last_epoch, step, history = restore_checkpoint(
             resume_checkpoint,
             model=model,
@@ -274,22 +307,37 @@ def train(
     for epoch in epochs:
         totals = dict.fromkeys(TRAIN_METRICS, 0.0)
         epoch_steps = 0
+        clipped_steps = 0
         epoch_start = time.perf_counter()
         for batch in train_loader:
-            result = train_one_step(model, batch, optimizer, aux_optimizer, criterion)
+            try:
+                result = train_one_step(
+                    model, batch, optimizer, aux_optimizer, criterion, max_grad_norm=settings.max_grad_norm
+                )
+            except FloatingPointError as error:
+                raise NumericalFailure(str(error), epoch=epoch, step=step + 1) from error
             step += 1
             epoch_steps += 1
             metrics = {name: result[name].item() for name in TRAIN_METRICS}
+            if settings.max_grad_norm is not None and metrics["main_grad_norm"] > settings.max_grad_norm:
+                clipped_steps += 1
             for name, value in metrics.items():
                 totals[name] += value
             if step % log_interval == 0:
+                raw_min, raw_max = torch.aminmax(result["x_hat"])
                 logger.info(
                     "epoch %(epoch)d step %(step)d: loss=%(loss).4f est_bpp=%(bpp_loss).4f "
-                    "mse=%(mse_loss).6f aux=%(aux_loss).2f elapsed=%(elapsed_s).1fs",
+                    "mse=%(mse_loss).6f aux=%(aux_loss).2f elapsed=%(elapsed_s).1fs "
+                    "main_grad_norm=%(main_grad_norm).4g aux_grad_norm=%(aux_grad_norm).4g "
+                    "x_hat=[%(raw_min).4g,%(raw_max).4g] lr=%(lr).6g aux_lr=%(aux_lr).6g",
                     {
                         "epoch": epoch,
                         "step": step,
                         "elapsed_s": time.perf_counter() - start,
+                        "raw_min": raw_min.item(),
+                        "raw_max": raw_max.item(),
+                        "lr": optimizer.param_groups[0]["lr"],
+                        "aux_lr": aux_optimizer.param_groups[0]["lr"],
                         **metrics,
                     },
                 )
@@ -301,11 +349,16 @@ def train(
             "epoch": epoch,
             "step": step,
             "train_step_s": (time.perf_counter() - epoch_start) / epoch_steps,
+            "train_clip_fraction": clipped_steps / epoch_steps,
         }
         record.update({f"train_{name}": totals[name] / epoch_steps for name in TRAIN_METRICS})
-        validation = validate(model, valid_loader, criterion)
+        try:
+            validation = validate(model, valid_loader, criterion)
+        except FloatingPointError as error:
+            raise NumericalFailure(str(error), epoch=epoch, step=step) from error
         record.update({f"val_{name}": value for name, value in validation.items()})
         record["elapsed_s"] = time.perf_counter() - start
+        health.observe(record)
         history.append(record)
         improved = validation["loss"] < best_validation_loss
         if improved:
@@ -314,7 +367,9 @@ def train(
         logger.info(
             "epoch %(epoch)d done at step %(step)d: train_loss=%(train_loss).4f "
             "val_loss=%(val_loss).4f val_est_bpp=%(val_bpp_loss).4f val_mse=%(val_mse_loss).6f "
-            "step_time=%(train_step_s).3fs elapsed=%(elapsed_s).1fs",
+            "step_time=%(train_step_s).3fs elapsed=%(elapsed_s).1fs "
+            "mean_main_grad_norm=%(train_main_grad_norm).4g mean_aux_grad_norm=%(train_aux_grad_norm).4g "
+            "clip_fraction=%(train_clip_fraction).4f",
             record,
         )
 
@@ -350,6 +405,8 @@ def train(
                 best_epoch=best_epoch,
             )
             logger.info("Saved best checkpoint at epoch %d (validation loss %.6f)", epoch, best_validation_loss)
+        if epoch_callback is not None:
+            epoch_callback(record.copy())
         if step == settings.max_steps:
             break
 

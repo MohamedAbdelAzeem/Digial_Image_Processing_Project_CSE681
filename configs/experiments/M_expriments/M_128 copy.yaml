@@ -1,0 +1,2 @@
+# One-factor N candidate: compare against pilot.yaml; M and all controls inherit from base.yaml.
+latent_channels: 128

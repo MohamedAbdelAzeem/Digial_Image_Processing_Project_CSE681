@@ -9,6 +9,11 @@ import yaml
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
 
 
+def validate_positive_number(name: str, value: float) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
+
+
 @dataclass(frozen=True)
 class ExperimentSettings:
     num_channels: int = 32
@@ -23,6 +28,7 @@ class ExperimentSettings:
     max_epochs: int | None = 1
     num_workers: int = 0
     device: str = "cpu"
+    max_grad_norm: float | None = None
 
     def __post_init__(self) -> None:
         positive_integers = (
@@ -43,11 +49,9 @@ class ExperimentSettings:
 
         # Validate that all positive float fields are indeed positive floats
         for name in ("lmbda", "learning_rate", "aux_learning_rate"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"{name} must be a finite positive number")
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError(f"{name} must be a finite positive number")
+            validate_positive_number(name, getattr(self, name))
+        if self.max_grad_norm is not None:
+            validate_positive_number("max_grad_norm", self.max_grad_norm)
 
         # Validate that max_steps and max_epochs are positive integers or None
         for name in ("max_steps", "max_epochs"):

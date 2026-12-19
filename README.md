@@ -73,7 +73,7 @@ configs/base.yaml          shared defaults
 -> --set                   command-line overrides
 ```
 
-For tuning, `base.yaml` fixes the reference widths (`num_channels: 32`,
+For standalone runs, `base.yaml` supplies the default widths (`num_channels: 32`,
 `latent_channels: 48`), lambda, learning rates, crop size, seed, batch size,
 five-epoch budget, `num_workers: 4` and `device: cuda`. A parameter-variant YAML
 only overrides the parameter being tested. The smoke file overrides the budget
@@ -167,9 +167,9 @@ python -m scripts.train --resume "runs/<run-folder>" --set max_steps=40
 
 Use the same data split and environment. Only `max_steps`, `max_epochs`,
 `num_workers` and `device` may change on resume; limits count from the start of
-the run. Checkpoints are saved after validation at the end of each epoch or agit log
-completed step-limited partial epoch. An interruption loses progress since the
-last checkpoint; if none exists yet, the run cannot be resumed.
+the run. Checkpoints advance only after healthy validation. An interruption
+replays work after the last healthy checkpoint; if none exists, the interrupted
+run cannot be resumed with `scripts.train`. A run with `failure.json` is terminal.
 
 ## Evaluate checkpoints
 
@@ -198,6 +198,150 @@ so do not interpret mixed architectures as a single rate-distortion curve. This
 evaluation command does not compute BD-rate. The integrated environment uses the
 versions in `environment.yml`, not necessarily the standalone notebook's original
 pinned versions.
+
+## Tune compact models with Optuna
+
+The goal is to find models with fewer channels than the `(N=128, M=192)`
+CompressAI reference and compare their rate-distortion performance with JPEG.
+Before a full grid run, verify the data root contains the 800 DIV2K training
+and 100 validation images in their separate folders. From the repository root
+with `dip-project1` active, run the short training and resume checks manually:
+
+```bash
+python -m pytest -q tests/test_tuning.py::test_screen_interrupt_resumes_from_saved_epoch tests/test_tuning.py::test_screen_runs_and_reopens_without_repeating_trials tests/test_tuning.py::test_tuning_cli_all_on_synthetic_images
+```
+
+After those pass, run both phases with:
+
+```powershell
+python -m scripts.tune --device cpu
+```
+
+This command starts real training. The defaults are study `compact-grid32-v1`
+and output root `results/tuning-grid32`, separate from the historical studies. DIV2K
+training images are used for gradient updates and DIV2K validation images for model
+selection. Kodak and Tecnick are reserved for final evaluation; earlier Kodak
+results have already been inspected.
+
+### Phase 1: Screen model configurations
+
+**What it does:** Optuna scores healthy runs that finish the full screening budget
+by the median DIV2K validation rate-distortion loss over their final three epochs
+(epochs 48 to 50 by default). A one- or two-epoch screen uses all its epochs.
+The two lowest-scoring distinct `(N, M)` pairs advance to Phase 2. Ties prefer
+fewer parameters, then lower trial number. Failed runs do not qualify.
+
+**How:** Optuna queues all 15 combinations of `N = {32, 64, 96}` and
+`M = {32, 64, 96, 128, 160}`, including `(64, 96)` once. Each trial starts from
+scratch and has a 50-epoch budget at lambda `0.0067`. The main and auxiliary
+learning rates are fixed at `0.0001` and `0.001`, with gradient clipping off.
+Validation loss uses estimated bitrate and MSE; it is a screening measure, not
+proof that a model beats JPEG.
+
+**Outputs:** `<output-root>/studies.sqlite3` stores the study, trial parameters,
+epoch metrics, checkpoint paths and parameter counts. Each trial has a separate
+run under `<output-root>/<study>/runs/`, containing configuration,
+provenance, logs, `checkpoints/latest.pt`, `checkpoints/best.pt` and a summary.
+The command reports the median score, final loss, and best loss and epoch
+separately. The score ranks the run; `latest.pt` is used for continuation and
+`best.pt` still holds the lowest-loss weights for evaluation.
+
+### Phase 2: Compare finalists against JPEG
+
+**What it does:** Each finalist produces a learned rate-distortion curve, which
+is compared with a JPEG curve on the same DIV2K validation images. The command
+reports the best validation candidate and its PSNR BD-rate relative to JPEG.
+
+**How:** For each finalist, six separately trained models use lambda values
+`0.0035`, `0.0067`, `0.013`, `0.025`, `0.0483` and `0.0932`. The 0.0067 model
+continues a copy of its Phase 1 checkpoint; the other models start from scratch.
+Both use the same frozen study recipe except for lambda and epoch budget.
+Each is trained to 150 total epochs. The evaluator measures actual compressed
+bytes and RGB PSNR against JPEG qualities `10`, `20`, `30`, `50`, `70` and `90`.
+The comparison verifies the requested checkpoint and image hashes, then checks
+complete per-image rows, original dimensions and BPP against serialized byte
+counts. It uses the arithmetic mean BPP and 8-bit RGB PSNR over the same images
+for every point. It does not use aggregate CSVs as the source for BD-rate.
+
+BD-rate uses PCHIP interpolation of log BPP over the common PSNR interval,
+without extrapolation. Each curve needs at least four non-dominated points and
+all curves must share at least 1 dB; otherwise the result is inconclusive. A
+negative validation BD-rate indicates fewer bits than JPEG on that interval,
+not a guarantee on Kodak. Six points per curve do not guarantee sufficient
+quality overlap.
+
+**Outputs:** `<output-root>/<study>/curves/` contains the finalist
+selection, individual runs and checkpoints, `curves.json`, evaluation manifests
+and per-image CSVs, and `bd_rate.json` with the curves and comparison result.
+The report records the epoch budget. During a new or interrupted curve run, an
+older report is marked `stale` until the new comparison finishes.
+Individual bitstreams and reconstructions are not saved during tuning; use
+`scripts.evaluate` separately to save them. Default timing uses one repeat and
+no warmup, so use more repeats for latency reporting.
+
+### Resume and extend
+
+If the command is interrupted, run the **same command** again. It automatically
+continues the interrupted trial or model from its last healthy checkpoint and
+then runs the remaining work. If interrupted before its first checkpoint, that
+model restarts from scratch. The previous incomplete files are retained. The
+command also resumes completed evaluation images when their manifest matches.
+
+A nonfinite loss or gradient stops the affected run. A validation loss more
+than 100 times the best prior positive validation loss in the same run also
+stops it immediately, without replacing either checkpoint. A numerical failure
+is recorded in `failure.json` and is not retried. Other trials or lambda runs
+continue. If any scheduled finalist point is missing, `bd_rate.json` reports
+`inconclusive` without a winner.
+
+Only one process on the same machine can run a study in the same output folder
+at a time. If an earlier evaluation process is still finishing, the restarted
+command waits for it. Non-numerical errors stop the sweep, leaving the same
+trial available to resume after the issue is fixed. Phase 2 starts only when
+all 15 pairs have completed or failed numerically and at least two eligible
+finalists remain. CPU resume is bitwise exact only with `--workers 0`.
+
+To continue finalist models from 150 to 250 **total** epochs, run:
+
+```powershell
+python -m scripts.tune --device cpu --curve-epochs 250
+```
+
+Keep the same study, data, device and screening settings when resuming. Data
+fingerprints check file names and sizes, not image contents, so do not modify
+the dataset during a study. Changes to settings, relevant source or software
+versions require a new `--study` name. `--data-root`, `--output-root`,
+`--lambdas` and `--jpeg-quality` select data, storage and comparison points;
+custom lambdas must include `0.0067` and at least four unique positive values.
+See `python -m scripts.tune --help` for all options.
+
+### Final Kodak-24 evaluation
+
+Only a valid negative DIV2K comparison freezes a candidate, using the exact
+checkpoint snapshots and JPEG qualities recorded in `bd_rate.json`. Do not
+retune on Kodak. Earlier models were already evaluated on Kodak, which should
+be disclosed when reporting the new comparison.
+
+From Git Bash in the repository root, with `dip-project1` active, print the
+evaluation command for the frozen curve (adjust the Kodak folder as needed):
+
+```bash
+div2k_report=results/tuning-grid32/compact-grid32-v1/curves/bd_rate.json
+python -m scripts.report_rd --div2k-report "$div2k_report" --image-dir data/Kodak
+```
+
+The command above does not encode images. You or the evaluation owner runs the
+printed `scripts.evaluate` command. Use the directory it prints after
+`EVALUATION PASS:` to generate the separate Kodak report:
+
+```bash
+python -m scripts.report_rd --div2k-report "$div2k_report" --image-dir data/Kodak --evaluation-dir "<completed Kodak results directory>"
+```
+
+The report verifies the exact Kodak-24 file set and frozen evaluation points,
+then writes `kodak-bd-rate.json` beside the DIV2K report without changing it.
+Report the Kodak result on its own common PSNR interval. A nonnegative result
+does not beat JPEG; an invalid comparison remains inconclusive.
 
 ## Render the report template
 

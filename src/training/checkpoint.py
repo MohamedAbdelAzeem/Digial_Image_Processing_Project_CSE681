@@ -2,9 +2,11 @@
 
 import dataclasses
 import hashlib
+import math
 import os
 import platform
 import random
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from torch.optim import Optimizer
 
 from data.dataset import IMAGE_EXTENSIONS
 from settings import ExperimentSettings
+from training.stability import POLICY_VERSION, ValidationHealth
 
 CHECKPOINT_FORMAT_VERSION = 1
 
@@ -70,6 +73,12 @@ def collect_provenance(train_dir: str | Path, valid_dir: str | Path) -> dict:
     }
 
 
+def write_text_atomic(path: Path, text: str) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
+
+
 def save_checkpoint(
     path: str | Path,
     *,
@@ -89,6 +98,7 @@ def save_checkpoint(
     path = Path(path)
     checkpoint = {
         "format_version": CHECKPOINT_FORMAT_VERSION,
+        "stability_policy": POLICY_VERSION,
         "settings": dataclasses.asdict(settings),
         "epoch": epoch,
         "step": step,
@@ -120,6 +130,54 @@ def load_checkpoint(path: str | Path) -> dict:
     return checkpoint
 
 
+def _check_settings(checkpoint: dict, settings: ExperimentSettings) -> None:
+    saved = ExperimentSettings(**checkpoint["settings"])
+    changed = [
+        field.name
+        for field in dataclasses.fields(settings)
+        if field.name not in RESUMABLE_SETTINGS
+        and getattr(saved, field.name) != getattr(settings, field.name)
+    ]
+    if changed:
+        raise ValueError(f"Cannot resume with different settings: {', '.join(changed)}")
+
+
+def check_resume_checkpoint(checkpoint: dict, settings: ExperimentSettings) -> ValidationHealth:
+    """Validate continuation metadata without mutating files or loading model state."""
+    _check_settings(checkpoint, settings)
+    if checkpoint.get("stability_policy", POLICY_VERSION) != POLICY_VERSION:
+        raise ValueError("Cannot resume with a different stability policy")
+    epoch, step, history = checkpoint["epoch"], checkpoint["step"], checkpoint["history"]
+    if ((settings.max_epochs is not None and epoch > settings.max_epochs)
+            or (settings.max_steps is not None and step > settings.max_steps)):
+        raise ValueError("Checkpoint is beyond the requested epoch or step budget")
+    if (not history or history[-1]["epoch"] != epoch or history[-1]["step"] != step):
+        raise ValueError("Checkpoint history does not match its saved position")
+    health = ValidationHealth.from_history(history)
+    best_loss, best_epoch = checkpoint.get("best_validation_loss"), checkpoint.get("best_epoch")
+    if best_loss is not None or best_epoch is not None:
+        expected = min(history, key=lambda record: record["val_loss"])
+        if (best_loss != expected["val_loss"] or best_epoch != expected["epoch"]
+                or not math.isfinite(expected["val_loss"])):
+            raise ValueError("Best checkpoint metadata does not match validation history")
+    return health
+
+
+def reconcile_best_checkpoint(run_dir: Path, latest: dict) -> None:
+    """Repair an interrupted best save only when the latest contains those weights."""
+    latest_path = run_dir / "checkpoints" / "latest.pt"
+    best_path = run_dir / "checkpoints" / "best.pt"
+    best_epoch = latest.get("best_epoch")
+    if best_epoch is None:
+        return
+    if best_path.is_file() and load_checkpoint(best_path)["epoch"] == best_epoch:
+        return
+    if best_epoch != latest["epoch"]:
+        raise ValueError(f"Best checkpoint for epoch {best_epoch} is unavailable in {run_dir}")
+    temporary = best_path.with_name(best_path.name + ".tmp")
+    shutil.copyfile(latest_path, temporary)
+    temporary.replace(best_path)
+
 
 def restore_checkpoint(
     checkpoint: dict,
@@ -131,15 +189,7 @@ def restore_checkpoint(
     train_generator: torch.Generator,
 ) -> tuple[int, int, list[dict]]:
     """Load saved state into freshly built objects; return the saved epoch, step and history."""
-    saved = ExperimentSettings(**checkpoint["settings"])
-    changed = [
-        field.name
-        for field in dataclasses.fields(settings)
-        if field.name not in RESUMABLE_SETTINGS
-        and getattr(saved, field.name) != getattr(settings, field.name)
-    ]
-    if changed:
-        raise ValueError(f"Cannot resume with different settings: {', '.join(changed)}")
+    _check_settings(checkpoint, settings)
 
     model.load_state_dict(checkpoint["model"])
     optimizer.load_state_dict(checkpoint["optimizer"])

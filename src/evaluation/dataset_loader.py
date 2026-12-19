@@ -4,6 +4,10 @@ from PIL import Image
 from data.paths import KODAK_DIR
 from . import config
 
+def evaluation_images(directory):
+    return sorted(path for path in directory.iterdir() if path.is_file() and
+                  path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff'})
+
 def load_dataset(WORK):
     if config.IMAGE_MODE == 'smoke':
         images_dir = Path(config.RESULTS_ROOT) / 'smoke_images'
@@ -22,7 +26,7 @@ def load_dataset(WORK):
         raise ValueError('Unknown IMAGE_MODE')
     if not images_dir.is_dir():
         raise FileNotFoundError(f'Dataset folder missing: {images_dir}. Prepare data first.')
-    images = sorted(p for p in images_dir.iterdir() if p.is_file() and p.suffix.lower() in {'.png','.jpg','.jpeg','.bmp','.tif','.tiff'})
+    images = evaluation_images(images_dir)
     assert images, f'No images in {images_dir}'
     if config.IMAGE_MODE == 'kodak':
         expected = {f'kodim{i:02d}.png' for i in range(1, 25)}

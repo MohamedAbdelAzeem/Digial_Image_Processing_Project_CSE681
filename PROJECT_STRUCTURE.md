@@ -45,7 +45,9 @@ Digial_Image_Processing_Project_CSE681/
 │   ├── training/
 │   │   ├── engine.py               # [exists] Training step, validation, train() loop
 │   │   ├── checkpoint.py           # [exists] Save, restore, resume with provenance
-│   │   └── run.py                  # [exists] Run folder, logs, memory and step-time summary, codec check
+│   │   ├── run.py                  # [exists] Run folder, logs, memory and step-time summary, codec check
+│   │   ├── tuning.py               # [exists] Persistent Optuna screening and trial recovery
+│   │   └── curves.py               # [exists] Finalist lambda runs and JPEG comparison
 │   │
 │   ├── codec/                      # Learned codec inference
 │   │   ├── inference.py            # [exists] Checkpoint loading, image round trip, and trial bitstream
@@ -58,6 +60,7 @@ Digial_Image_Processing_Project_CSE681/
 │   │   ├── model_registry.py       #   Checkpoint selection
 │   │   ├── evaluator.py            #   Per-image metrics, timing and resumable CSV output
 │   │   ├── metrics.py              #   PSNR, MS-SSIM, actual-byte BPP
+│   │   ├── bd_rate.py              #   Common-interval PSNR BD-rate
 │   │   └── plots.py                #   Rate-distortion plots
 │   │
 │   └── reporting/
@@ -66,6 +69,7 @@ Digial_Image_Processing_Project_CSE681/
 ├── scripts/                        # Thin command-line entry points
 │   ├── train.py                    #   [exists] Start or resume a configured run
 │   ├── evaluate.py                 #   [exists] Evaluate selected checkpoints and JPEG
+│   ├── tune.py                     #   [exists] Optuna screening and finalist curves
 │   └── plot_runs.py                #   [exists] Plot training histories
 │
 ├── tests/                          # [exists] Fast checks; default tests use synthetic data
@@ -73,6 +77,8 @@ Digial_Image_Processing_Project_CSE681/
 │   ├── test_dataset.py
 │   ├── test_download_data.py
 │   ├── test_evaluation.py
+│   ├── test_bd_rate.py
+│   ├── test_tuning.py
 │   ├── test_integration_hyperprior.py
 │   ├── test_jpeg_baseline.py
 │   └── test_run.py

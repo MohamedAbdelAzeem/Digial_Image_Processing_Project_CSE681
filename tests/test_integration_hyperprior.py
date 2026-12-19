@@ -28,6 +28,7 @@ from training.checkpoint import (  # noqa: E402
     save_checkpoint,
 )
 from training.engine import (  # noqa: E402
+    _check_gradients,
     build_training_components,
     train,
     train_one_step,
@@ -100,6 +101,44 @@ def test_one_training_step(batch, model, settings):
     assert not torch.equal(model.g_a[0].weight, weight_before)
 
 
+def test_gradient_guard_clips_only_the_supplied_optimizer():
+    first = torch.nn.Parameter(torch.zeros(1))
+    second = torch.nn.Parameter(torch.zeros(1))
+    quantiles = torch.nn.Parameter(torch.zeros(1))
+    first.grad, second.grad, quantiles.grad = torch.tensor([3.0]), torch.tensor([4.0]), torch.tensor([12.0])
+    main = torch.optim.Adam([{"params": [first]}, {"params": [second]}])
+    auxiliary = torch.optim.Adam([quantiles])
+
+    assert _check_gradients(main, "main").item() == 5.0
+    assert _check_gradients(main, "main", 1.0).item() == 5.0
+    torch.testing.assert_close(first.grad, torch.tensor([0.6]))
+    torch.testing.assert_close(second.grad, torch.tensor([0.8]))
+    assert _check_gradients(auxiliary, "auxiliary").item() == 12.0
+    assert quantiles.grad.item() == 12.0
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_gradient_guard_rejects_nonfinite_norm(value):
+    parameter = torch.nn.Parameter(torch.zeros(1))
+    parameter.grad = torch.tensor([value])
+    with pytest.raises(FloatingPointError, match="Non-finite main gradient norm"):
+        _check_gradients(torch.optim.Adam([parameter]), "main", 1.0)
+
+
+@pytest.mark.parametrize("name", ["main", "auxiliary"])
+def test_invalid_gradient_blocks_affected_optimizer(batch, model, settings, name):
+    optimizer, aux_optimizer, criterion = build_training_components(model, settings)
+    affected = optimizer if name == "main" else aux_optimizer
+    parameter = affected.param_groups[0]["params"][0]
+    before = parameter.detach().clone()
+    parameter.register_hook(lambda gradient: torch.full_like(gradient, float("nan")))
+
+    with pytest.raises(FloatingPointError, match=f"Non-finite {name} gradient norm"):
+        train_one_step(model, batch, optimizer, aux_optimizer, criterion, max_grad_norm=1.0)
+    assert not affected.state
+    assert torch.equal(parameter, before)
+
+
 def test_compress_decompress_roundtrip(batch, model):
     """Objective: an untrained model can encode a batch to real bitstreams and decode it.
 
@@ -134,6 +173,12 @@ def test_compress_decompress_roundtrip(batch, model):
         {"lmbda": 0},
         {"learning_rate": float("inf")},
         {"aux_learning_rate": -1},
+        {"max_grad_norm": 0},
+        {"max_grad_norm": -1},
+        {"max_grad_norm": True},
+        {"max_grad_norm": "1.0"},
+        {"max_grad_norm": float("nan")},
+        {"max_grad_norm": float("inf")},
         {"crop_size": 0},
         {"seed": -1},
         {"batch_size": 0},
@@ -273,6 +318,9 @@ def test_tiny_training_run_stops_at_limit(
     assert f"Settings: {settings}" in caplog.text
     assert "est_bpp=" in caplog.text
     assert "val_loss=" in caplog.text
+    assert all(record["train_clip_fraction"] == 0.0 for record in history)
+    for field in ("main_grad_norm=", "aux_grad_norm=", "x_hat=[", "lr=0.0001", "aux_lr=0.001"):
+        assert field in caplog.text
 
 
 def test_fixed_seed_reproduces_training(image_dirs, tiny_settings):
@@ -450,8 +498,10 @@ def test_checkpoint_roundtrip_restores_training_state(image_dirs, tiny_settings,
     restored_generator = torch.Generator().manual_seed(99)
     random.seed(7)
     torch.manual_seed(7)
+    legacy = load_checkpoint(path)
+    del legacy["settings"]["max_grad_norm"]
     result = restore_checkpoint(
-        load_checkpoint(path),
+        legacy,
         model=restored,
         optimizer=restored_optimizer,
         aux_optimizer=restored_aux_optimizer,
@@ -468,7 +518,8 @@ def test_checkpoint_roundtrip_restores_training_state(image_dirs, tiny_settings,
     assert torch.equal(torch.rand(1), expected_torch)
 
 
-def test_resumed_run_matches_uninterrupted_run(image_dirs, tiny_settings, tmp_path):
+@pytest.mark.parametrize("max_grad_norm", [None, 1.0])
+def test_resumed_run_matches_uninterrupted_run(image_dirs, tiny_settings, tmp_path, max_grad_norm):
     """Objective: stopping after an epoch and resuming gives the same result as not stopping.
 
     Steps: train 2 epochs in one run; separately train 1 epoch with `checkpoint_path`, then
@@ -477,8 +528,10 @@ def test_resumed_run_matches_uninterrupted_run(image_dirs, tiny_settings, tmp_pa
     Expected: identical per-epoch history (ignoring elapsed time) and bitwise-identical weights
     (CPU, `num_workers=0`). This only holds if the optimizer and RNG states were restored too.
     """
-    full = dataclasses.replace(tiny_settings, max_steps=None, max_epochs=2)
+    full = dataclasses.replace(tiny_settings, max_steps=None, max_epochs=2, max_grad_norm=max_grad_norm)
     full_model, full_history = train(full, *image_dirs)
+    if max_grad_norm is not None:
+        assert any(record["train_clip_fraction"] > 0 for record in full_history)
     checkpoint = tmp_path / "run.pt"
     train(dataclasses.replace(full, max_epochs=1), *image_dirs, checkpoint_path=checkpoint)
 
@@ -504,6 +557,8 @@ def test_resume_rejects_changed_experiment_settings(image_dirs, tiny_settings, t
         train(
             dataclasses.replace(tiny_settings, lmbda=0.01), *image_dirs, resume_from=checkpoint
         )
+    with pytest.raises(ValueError, match="max_grad_norm"):
+        train(dataclasses.replace(tiny_settings, max_grad_norm=1.0), *image_dirs, resume_from=checkpoint)
 
 
 def test_resume_after_finished_budget_trains_no_further(image_dirs, tiny_settings, tmp_path):

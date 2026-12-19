@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 import pandas as pd
 import torch
+from filelock import FileLock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'src'))
@@ -32,11 +33,18 @@ parser.add_argument('--no-resume', action='store_true')
 parser.add_argument('--no-bitstreams', action='store_true')
 parser.add_argument('--no-reconstructions', action='store_true')
 parser.add_argument('--plot', action='store_true')
+parser.add_argument('--lock-file', type=Path, help=argparse.SUPPRESS)
 args = parser.parse_args()
 if args.repeats < 1 or args.warmup < 0 or args.cpu_threads < 1:
     parser.error('repeats and cpu-threads must be positive; warmup must be non-negative')
 if args.max_images is not None and args.max_images < 1:
     parser.error('max-images must be positive')
+evaluation_lock = None
+if args.lock_file is not None:
+    args.lock_file.parent.mkdir(parents=True, exist_ok=True)
+    evaluation_lock = FileLock(str(args.lock_file.resolve()))
+    print('Waiting for any previous evaluation to finish...', flush=True)
+    evaluation_lock.acquire()
 config.IMAGE_MODE = args.image_mode
 config.IMAGE_FOLDER = str(args.image_dir.resolve())
 config.DATASET_NAME = args.dataset_name

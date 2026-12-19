@@ -18,6 +18,8 @@ dependencies:
   - pip
   - pip:
       - compressai==1.2.8
+      - filelock>=3.13,<4
+      - optuna>=3.6,<5
       - matplotlib>=3.8,<4
       - pandas>=2.2,<3
       - pytorch-msssim==1.0.0

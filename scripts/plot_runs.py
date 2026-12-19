@@ -36,6 +36,8 @@ def load_run(folder: Path) -> dict:
         raise ValueError(f"Cannot read {summary_path}: {error}") from error
     if not isinstance(summary, dict) or not isinstance(summary.get("history"), list):
         raise ValueError(f"{summary_path}: history must be a non-empty list")
+    if summary.get("status", "complete") != "complete" or (folder / "failure.json").is_file():
+        raise ValueError(f"{summary_path}: run has not completed successfully")
     history = summary["history"]
     if not history:
         raise ValueError(f"{summary_path}: history must be a non-empty list")

@@ -21,6 +21,7 @@ from settings import CONFIG_DIR, ExperimentSettings, load_settings  # noqa: E402
 import training.engine as training_engine  # noqa: E402
 from training.run import run_experiment  # noqa: E402
 from training.checkpoint import load_checkpoint  # noqa: E402
+from training.stability import NumericalFailure, ValidationHealth  # noqa: E402
 
 TINY = {
     "num_channels": 8,
@@ -111,6 +112,109 @@ def test_config_rejects_unknown_and_mistyped_values(tmp_path):
             load_settings(path)
 
 
+@pytest.mark.parametrize(("start", "losses", "stop"), [
+    (35, (2.3265, 4396.3727, 1.6636e16), 36),
+    (30, (2.6700, 11.2574, 77455.1397, 35895.948), 32),
+    (48, (2.4395, 2.5064, 2.3909), None),
+    (1, (2.0, 200.0, 3.0), None),
+    (1, (2.0, 201.0, 3.0), 2),
+    (1, (float("inf"),), 1),
+    (1, (float("nan"),), 1),
+])
+def test_stability_policy_on_saved_losses(start, losses, stop):
+    records = [{"epoch": epoch, "step": epoch * 100, "val_loss": loss, "train_aux_loss": 1e15}
+               for epoch, loss in enumerate(losses, start)]
+    if stop is None:
+        assert ValidationHealth.from_history(records).best == min(losses)
+    else:
+        with pytest.raises(NumericalFailure) as failure:
+            ValidationHealth.from_history(records)
+        assert failure.value.details["epoch"] == stop
+
+
+@pytest.mark.parametrize("max_epochs", [2, 3])
+def test_mocked_spike_fails_before_overwriting_healthy_checkpoints(
+    data_root, tiny_config, tmp_path, monkeypatch, max_epochs,
+):
+    from training import run
+
+    def components(model, _settings):
+        return torch.optim.Adam(model[0].parameters()), torch.optim.Adam(model[1].parameters()), None
+
+    monkeypatch.setattr(training_engine, "build_scale_hyperprior", lambda **_kwargs:
+                        torch.nn.Sequential(torch.nn.Linear(1, 1), torch.nn.Linear(1, 1)))
+    monkeypatch.setattr(training_engine, "build_training_components", components)
+    monkeypatch.setattr(training_engine, "train_one_step", lambda *_args, **_kwargs: {
+        **dict.fromkeys(training_engine.TRAIN_METRICS, torch.tensor(0.5)), "x_hat": torch.zeros(1),
+    })
+
+    def simulate_validation(losses):
+        remaining = iter(losses)
+
+        def validate(*_args):
+            loss = next(remaining)
+            if isinstance(loss, BaseException):
+                raise loss
+            return {"loss": loss, "bpp_loss": 0.25, "mse_loss": 0.01}
+
+        monkeypatch.setattr(training_engine, "validate", validate)
+
+    simulate_validation([2.0, KeyboardInterrupt()])
+    monkeypatch.setattr(run, "check_codec", lambda *_args: pytest.fail("Failed run must not check codec"))
+    runs = tmp_path / "runs"
+    reported = []
+    options = dict(train_dir=data_root / "DIV2K_train_HR", valid_dir=data_root / "DIV2K_valid_HR",
+                   epoch_callback=lambda record: reported.append(record["epoch"]))
+    with pytest.raises(KeyboardInterrupt):
+        run_experiment(tiny_config, runs, overrides={"max_steps": None, "max_epochs": max_epochs}, **options)
+    run_dir, = runs.iterdir()
+    checkpoints = run_dir / "checkpoints"
+    saved = {path: path.read_bytes() for path in checkpoints.glob("*.pt")}
+    assert load_checkpoint(checkpoints / "latest.pt")["epoch"] == 1
+    assert not (run_dir / "failure.json").exists()
+    assert reported == [1]
+
+    simulate_validation([300.0])
+    with pytest.raises(NumericalFailure, match="Validation loss exceeds 100x prior best"):
+        run_experiment(None, runs, resume_run=run_dir, **options)
+    assert {path: path.read_bytes() for path in saved} == saved
+    failure = json.loads((run_dir / "failure.json").read_text())
+    assert (failure["epoch"], failure["value"], failure["best"]) == (2, 300.0, 2.0)
+    assert reported == [1]
+    assert not (run_dir / "summary.json").exists()
+    with pytest.raises(NumericalFailure, match="Validation loss exceeds 100x prior best"):
+        run_experiment(None, runs, resume_run=run_dir, **options)
+
+
+@pytest.mark.parametrize(("problem", "error", "match"), [
+    ("settings", ValueError, "learning_rate"),
+    ("history", NumericalFailure, "Validation loss exceeds 100x prior best"),
+    ("policy", ValueError, "different stability policy"),
+])
+def test_rejected_resume_does_not_change_run_files(tmp_path, tiny_config, monkeypatch, problem, error, match):
+    from training import run
+
+    directory = tmp_path / "old-run"
+    directory.mkdir()
+    (directory / "config.yaml").write_bytes(tiny_config.read_bytes())
+    (directory / "provenance.json").write_text("{}", encoding="utf-8")
+    (directory / "summary.json").write_text("{}", encoding="utf-8")
+    before = {path: path.read_bytes() for path in directory.iterdir()}
+    losses = [2.0, 300.0] if problem == "history" else [2.0]
+    settings = load_settings(tiny_config)
+    checkpoint = {"settings": dataclasses.asdict(settings), "epoch": len(losses), "step": len(losses),
+                  "history": [{"epoch": epoch, "step": epoch, "val_loss": loss}
+                              for epoch, loss in enumerate(losses, 1)]}
+    if problem == "policy":
+        checkpoint["stability_policy"] = 1
+    monkeypatch.setattr(run, "load_checkpoint", lambda _path: checkpoint)
+    overrides = {"learning_rate": 0.002} if problem == "settings" else {}
+    with pytest.raises(error, match=match):
+        run_experiment(None, tmp_path, resume_run=directory, overrides=overrides,
+                       train_dir=tmp_path / "train", valid_dir=tmp_path / "valid")
+    assert {path: path.read_bytes() for path in directory.iterdir()} == before
+
+
 def test_run_experiment_writes_a_complete_run_folder(data_root, tiny_config, tmp_path):
     """Objective: one run leaves everything needed to identify, inspect and continue it.
 
@@ -160,6 +264,30 @@ def test_run_experiment_writes_a_complete_run_folder(data_root, tiny_config, tmp
     # The run's log file handler must not stay attached to the root logger.
     assert not any(
         isinstance(handler, logging.FileHandler) and str(run_dir) in handler.baseFilename
+        for handler in logging.getLogger().handlers
+    )
+
+
+def test_epoch_callback_runs_after_checkpoint_and_cleans_up(data_root, tiny_config, tmp_path):
+    runs = tmp_path / "runs"
+    records = []
+
+    def interrupt(record):
+        records.append(record)
+        run_dir = next(runs.iterdir())
+        assert load_checkpoint(run_dir / "checkpoints" / "latest.pt")["epoch"] == record["epoch"]
+        assert (run_dir / "checkpoints" / "best.pt").is_file()
+        raise RuntimeError("stop after checkpoint")
+
+    with pytest.raises(RuntimeError, match="stop after checkpoint"):
+        run_experiment(
+            tiny_config, runs, train_dir=data_root / "DIV2K_train_HR",
+            valid_dir=data_root / "DIV2K_valid_HR", overrides={"num_workers": 0},
+            epoch_callback=interrupt,
+        )
+    assert len(records) == 1
+    assert not any(
+        isinstance(handler, logging.FileHandler) and str(runs) in handler.baseFilename
         for handler in logging.getLogger().handlers
     )
 
