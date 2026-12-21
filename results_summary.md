@@ -1,5 +1,7 @@
 # Learned Image Compression Results Summary
 
+**21 December follow-up** — [A1, A2 and A3 GPU screening results](docs/lic_gpu_screen.md). A2 ranked first at a median validation loss of 2.116159. The CPU study below retains its original cutoff.
+
 **Snapshot: 2026-12-20 00:11 local time (UTC+02:00).** The historical study stopped before its JPEG comparison. The new grid is still screening: **9 complete, 1 running, 5 waiting, 0 failed**. Neither study has a completed JPEG BD-rate report in its output folder.
 
 Both studies train a reduced-width CompressAI ScaleHyperprior from scratch on 800 DIV2K training images and use 100 DIV2K validation images for model selection. Screening uses CPU, zero data-loader workers, seed 0, batch size 8, 256-pixel crops, lambda `0.0067`, and a 50-epoch budget. Both recorded Python 3.10.22, PyTorch 2.13.0, CompressAI 1.2.8 and Optuna 4.9.0. Training and validation loss use **estimated** bitrate plus weighted MSE; they do not measure actual JPEG savings.
