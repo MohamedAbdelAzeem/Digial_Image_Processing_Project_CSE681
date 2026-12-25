@@ -17,122 +17,297 @@
 \usepackage{xcolor}
 \usepackage{caption}
 \usepackage{subcaption}
-
-\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
-
-\title{\LARGE \todo{Project Title} \\[4pt]
+\usepackage{tikz}
+\definecolor{sea}{HTML}{007769}
+\definecolor{ink}{HTML}{16354B}
+\definecolor{mist}{HTML}{E6F4F1}
+\newenvironment{grid}[1]{\begingroup\small\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.12}\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule}{\bottomrule\end{tabular*}\endgroup}
+\title{\LARGE Learned Image Compression at Low Bitrates \\[4pt]
 \large Final Report}
-\author{
-  \todo{Student A Full Name} \and
-  \todo{Student B Full Name} \and
-  \todo{Student C Full Name}
-}
-\date{Milestone 3 --- \todo{Date} \\{} [COURSE CODE] --- Digital Image Processing}
+\author{Mohamed Abdelazeem \and Zeyad Tarek}
+\date{Milestone 3 --- 25 December 2026 \\{} CSE681 --- Digital Image Processing}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-\todo{150--250 words. Problem, approach, dataset, headline quantitative result vs.
-the stated baseline/SOTA reference, and one-sentence takeaway. Write this last.}
+We investigated whether a compact learned codec could reduce file size at the same reconstruction quality as JPEG. We trained a scale hyperprior on 800 DIV2K images and selected its channel widths using 100 validation images. A controlled comparison favored 112 transform channels and 64 latent channels. We trained five models at different distortion weights and evaluated each at epoch 250. We counted the entire compressed file, including its header and side information, and measured quality after decoding. At equal RGB peak signal-to-noise ratio (PSNR), the models reduced average bitrate by 22.34\% on Kodak and 29.36\% on CLIC Professional within the respective quality overlaps. At matched bitrates, all five models achieved higher mean multiscale structural similarity than JPEG on both datasets. JPEG regained the PSNR advantage near 0.53 bits per pixel and decoded substantially faster. These results support the learned codec for low-rate storage where smaller files justify slower decoding.
 \end{abstract}
 
 \section{Introduction}
 \label{sec:intro}
-\todo{What problem, why it matters, what you did, and a one-paragraph summary of your
-findings (reviewers should be able to read the intro and abstract alone and know what
-you found).}
+When storage or bandwidth is limited, the useful question is how much detail survives at a fixed file size. A single JPEG quality setting cannot answer it. We measured a range of settings and compared the resulting curves with five independently trained models. We also measured the time needed to recover an image.
+At a measured 0.2442 bits per pixel (bpp) on Kodak, our lowest-rate model exceeded JPEG Q10 by 1.12 dB while using 25.2\% fewer bits. At higher rates JPEG regained the PSNR lead. We therefore examine where the advantage changes sign and how much computation it costs.
 
 \section{Related Work}
 \label{sec:related}
-\todo{Position your work relative to the references identified at M1 (and any added
-since). Group by theme, not by chronology. At least 2 references should be from
-2023--2026.}
+\textbf{Image representation.} JPEG quantizes block transform coefficients~\citep{wallace1992jpeg}. A scale hyperprior learns the transform and transmits side information that predicts the scale of the latent coefficients~\citep{balle2018scalehyperprior}. Mixed transformer--CNN models~\citep{liu2023tcm} extend the transform to capture longer-range structure.
+
+\textbf{Probability modeling.} MLIC~\citep{jiang2023mlic} combines several sources of context to predict latent probabilities. We kept CompressAI's scale hyperprior~\citep{begaint2020compressai} fixed so we could test width and training duration without changing the entropy model family.
 
 \section{Method}
 \label{sec:method}
-\todo{Describe your final approach precisely enough that another team could
-reimplement it: architecture, loss function(s), training procedure, hyperparameters.
-Use an algorithm block or architecture figure if it helps.}
+The analysis transform converts RGB pixels into latent coefficients $y$. A second transform maps $|y|$ to a smaller representation $z$. The decoder reads the quantized side information $\widehat{z}$ first. It uses the predicted scales to decode $\hat y$ and reconstruct the image. Figure~\ref{fig:arch} shows the two streams.
 
-\begin{figure}[h]
+\begin{figure}[!htbp]
 \centering
-% \includegraphics[width=0.85\linewidth]{figures/architecture.png}
-\caption{\todo{Architecture / pipeline diagram.}}
+\resizebox{0.97\linewidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\small},b/.style={draw=sea,fill=mist,rounded corners,align=center,minimum height=1cm,minimum width=3.25cm},a/.style={->,thick,ink}]
+\node[b](x) at (0,0){RGB input\\Pad to multiples of 64};
+\node[b](y) at (4,0){Analysis\\$x\rightarrow y$};
+\node[b](z) at (8,0){Hyper-analysis\\$|y|\rightarrow z$};
+\node[b](h) at (12,0){Code side stream\\$\widehat{z}$};
+\node[b](s) at (12,-1.9){Predict scales\\from $\widehat{z}$};
+\node[b](q) at (8,-1.9){Code main stream\\$\hat y$};
+\node[b,fill=ink,text=white](f) at (4,-1.9){SH01 file\\Header + both streams};
+\node[b](o) at (0,-1.9){Decode and crop\\RGB output};
+\draw[a](x)--(y);\draw[a](y)--(z);\draw[a](z)--(h);\draw[a](h)--(s);\draw[a](s)--(q);\draw[a](q)--(f);\draw[a](f)--(o);
+\draw[a](y.south)--++(0,-.41)-|(q.north);
+\end{tikzpicture}}
+\caption{The encoder predicts scales from decoded side information. The SH01 file contains a 28-byte header, a main stream and a side stream. The decoder removes padding.}
 \label{fig:arch}
 \end{figure}
+Four stride-2 convolutions with $5\times5$ kernels reduce each spatial dimension by 16. The first three layers use $N$ channels and generalized divisive normalization. The last produces $M$ channels. The synthesis transform reverses this sequence using transposed convolutions and inverse normalization. The hyperprior reduces spatial dimensions by another factor of four.
+\[
+ \mathcal L=\underbrace{\hat R_y+\hat R_z}_{\text{estimated bits per pixel}}
+ +\lambda\,255^2\,\underbrace{\mathrm{MSE}(x,\hat x)}_{\text{normalized RGB error}} .
+\]
+A larger $\lambda$ penalizes pixel error more heavily. It usually yields a larger file. We compare losses only at the same $\lambda$. A separate optimizer updates the entropy bottleneck quantiles.
+
+We used ScaleHyperprior $112\times64$, CompressAI 1.2.8, Tesla T4, seed 0, batch 8, two workers. Adam learning rates were $10^{-4}$ for the main parameters and $10^{-3}$ for the auxiliary optimizer. Main gradient norm cap 1.0. Each run completed 25,000 updates in 250 epochs. We selected the epoch-250 weights for every model. Table~\ref{tab:settings} lists the five runs.
+\begin{table}[!htbp]
+\centering\small
+\caption{Final models in order of increasing distortion penalty.}\label{tab:settings}
+\begin{grid}{lllr}
+\textbf{Model}&\textbf{Training split}&\textbf{Purpose}&$\boldsymbol{\lambda}$\\\midrule
+C1&DIV2K train&Smallest files&0.0035\\
+A2&DIV2K train&Reference width selection&0.0067\\
+B1&DIV2K train&Middle of the curve&0.0130\\
+B2&DIV2K train&Near the JPEG crossover&0.0250\\
+C2&DIV2K train&Highest distortion penalty&0.0483\\
+\end{grid}
+\end{table}
 
 \section{Experimental Setup}
 \label{sec:setup}
-
 \subsection{Dataset}
-\todo{Exact subset used (count, selection method, random seed), license, and any
-preprocessing.}
+We used all 800 training and 100 validation images of DIV2K~\citep{agustsson2017div2k}. Training used random $256\times256$ crops and validation used fixed center crops of the same size. We evaluated all 24 full Kodak images~\citep{kodak} and all 41 CLIC 2020 Professional validation images~\citep{clic2020} at native resolution. We normalized training pixels to $[0,1]$ and sampled horizontal and vertical flips independently with probability 0.5. Kodak informed development. We froze the five checkpoints before measuring CLIC. DIV2K is for academic research. The image owners retain copyright. We report measurements only and do not redistribute Kodak or CLIC photographs or assume a general reuse license.
 
 \subsection{Baseline(s)}
-\todo{Exact baseline(s) you compare against, and confirmation that your reproduction
-matches published numbers (or an explanation of any gap).}
+\textbf{JPEG.} We used Pillow's RGB JPEG encoder with default settings except quality. Kodak used Q5, Q10, Q15, Q20, Q25, Q30, Q40, Q50, Q70 and Q90. CLIC also used Q1 and Q3. The plots zoom in on the learned models. All settings enter the numerical comparison.
+
+\textbf{Learned baseline.} We compared with the team's original $64\times96$ runs at the same five $\lambda$ values and 250 epochs. We used recorded Kodak means. These are local measurements rather than a reproduction of a published full-width model. The original $64\times96$ baseline used the same DIV2K splits, batch, seed, crop size and learning rates, with four CPU data workers. Width and clipping changed together. Only the A trials isolate width.
 
 \subsection{Metrics \& Protocol}
-\todo{Every metric used, computed how, and the exact comparison protocol (e.g.,
-bpp-matching procedure for rate--distortion comparisons, train/val/test split, number
-of seeds).}
+We computed bpp as eight times the complete file length in bytes divided by the original pixel count. We measured RGB PSNR as $10\log_{10}(255^2/\mathrm{MSE})$ after decoding to 8-bit RGB. MS-SSIM~\citep{wang2003msssim} measures multiscale structural similarity. Higher values of both quality measures are better.
+We averaged per-image scores equally. For BD metrics we integrated shape-preserving cubic interpolants (PCHIP) of log rate against PSNR, or PSNR against log rate, over the common interval. We exponentiated the mean log-rate difference and subtracted one. Negative BD-rate means fewer bits at equal PSNR. Positive BD-PSNR means higher PSNR at equal bitrate. We used one training seed.
 
+% Zeyad Tarek: bitstream evaluation, JPEG comparisons and rate curves.
 \section{Results}
 \label{sec:results}
-
-\begin{table}[h]
+Table~\ref{tab:main} compares two measured settings from CPU session 2 (Table~\ref{tab:cost}). The learned model achieved higher quality with fewer bits, but JPEG decoded much faster.
+\begin{table}[!htbp]
 \centering
-\caption{Main quantitative comparison against the baseline.}
+\caption{Kodak-24, session 2. Mean CPU decode time per image.}
 \label{tab:main}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-\textbf{Method} & \textbf{Metric 1} & \textbf{Metric 2} & \textbf{Metric 3} & \textbf{Compute/Runtime} \\
+\textbf{Method} & \textbf{bpp} & \textbf{PSNR (dB)} & \textbf{MS-SSIM} & \textbf{Runtime (ms)} \\
 \midrule
-Baseline      & \todo{val} & \todo{val} & \todo{val} & \todo{val} \\
-Ours          & \todo{val} & \todo{val} & \todo{val} & \todo{val} \\
+JPEG Q10 & 0.3266 & 26.67 & 0.8942 & 1.71\\
+Ours (C1) & 0.2442 & 27.80 & 0.9371 & 447.16\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\begin{figure}[h]
+\begin{table}[!htbp]
+\centering\small
+\caption{Performance relative to JPEG. The 95\% interval applies to BD-rate.}\label{tab:bd}
+\begin{grid}{lrrrr}
+\textbf{Dataset}&\textbf{PSNR overlap}&\textbf{BD-rate}&\textbf{95\% interval}&\textbf{BD-PSNR}\\\midrule
+Kodak&27.796--29.653 dB&$-22.34\%$&$[-24.99,-19.61]\%$&$+1.096$ dB\\
+CLIC&29.948--32.117 dB&$-29.36\%$&$[-33.52,-25.00]\%$&$+2.017$ dB\\
+\end{grid}
+\end{table}
+BD-PSNR spans 0.2442--0.6703 bpp on Kodak and 0.1871--0.5587 on CLIC. We resampled image IDs with replacement 2,000 times per dataset (seed 681), kept codecs paired, refit the curves and took the 2.5th and 97.5th percentiles. These intervals describe image sampling only. Over 0.2442--0.5587 bpp, the mean PSNR gain was 1.45 dB on Kodak and 1.34 dB on CLIC. On Kodak at 27.796--29.119 dB, the new family used 38.17\% fewer bits than the learned baseline.
+\begin{figure}[!htbp]
 \centering
-% \includegraphics[width=0.48\linewidth]{figures/qual1.png}
-% \includegraphics[width=0.48\linewidth]{figures/qual2.png}
-\caption{\todo{Qualitative comparison. Describe exactly what is shown, including any
-failure cases -- do not caption a figure with what you expected it to show.}}
+\includegraphics[width=.98\linewidth]{figures/gaps.pdf}
+\caption{Each column is one Kodak image, numbered 1--24. At the same bitrate as interpolated JPEG, A2 gained PSNR on every image and C2 lost PSNR on every image. These are measured differences, not a visual preference test.}
 \label{fig:qual}
 \end{figure}
 
 \subsection{Ablation Studies}
 \label{sec:ablation}
-\todo{At least one ablation isolating the effect of your main design choice. Table or
-plot required, not just prose.}
+Optuna explored 24 configurations at $\lambda=0.0067$. Trial 17 ($110\times28$) reached loss 2.3265 at epoch 35 but diverged to $8.61\times10^{13}$ at epoch 50. Trial 15 ($111\times30$) finished at 2.3909. In the revised CPU grid, $64\times64$ led the nine completed trials out of 15 planned, with a median of 3.0889. We held training settings and $\lambda=0.0067$ fixed. At epoch 50 we ranked each run by the median DIV2K validation loss over epochs 48--50 to reduce sensitivity to a single low value.
+\begin{table}[!htbp]
+\centering\small
+\caption{Controlled width comparison. Reduction is relative to each alternative.}\label{tab:width}
+\begin{grid}{llrrl}
+Run&$N\times M$&Median loss&A2 reduction&Change from A2\\\midrule
+A1&$112\times32$&2.396025&11.68\%&Half the latent channels\\
+A2&$112\times64$&2.116159&---&Selected configuration\\
+A3&$96\times64$&2.330489&9.20\%&16 fewer transform channels\\
+\end{grid}
+\end{table}
+A2 continued to epoch 150 and resumed to 250. B1 and B2 tested higher distortion penalties. C1 and C2 covered the two endpoints. Each new penalty used independent training. Appendix~\ref{sec:appendix} reports validation trajectories, full-image results and cost.
 
 \section{Discussion \& Limitations}
 \label{sec:discussion}
-\todo{What worked, what didn't, and why (to the best of your understanding). Be
-explicit about limitations -- scope, dataset size, compute budget, anything that would
-change if this were scaled up. A paper that honestly analyzes its limitations is graded
-higher than one that overclaims.}
+At low bitrates, C1 and A2 preserved more pixel accuracy and structural similarity than JPEG. As the bit budget increased, the additional bits bought less PSNR. On Kodak, B2 to C2 required 19.6\% more bits for just 0.12 dB. The fitted PSNR crossover was 0.544 bpp on Kodak and 0.524 on CLIC. These are estimates between measured points.
+
+\textbf{Scope.} One seed cannot establish training stability. Kodak influenced development, and CLIC adds only 41 images. Each dataset covers part of the intended 0.20--0.60 bpp range. Higher MS-SSIM does not establish human preference. The evaluation archives contain metrics rather than decoded crops, so we cannot attribute a failure to a specific visual artifact.
+
+\textbf{Deployment.} JPEG is much faster. The model also assumes the decoder already has the correct weights. The measured file size includes the full SH01 stream but excludes distribution of those weights. A small latent width may constrain high-rate quality, but the current trials do not isolate that effect at high $\lambda$.
+
+We excluded Base 5 from the baseline curve because Base 4 used fewer bits and scored higher on both metrics. The remaining baseline had a $+5.81\%$ BD-rate against JPEG over 27.127--29.119 dB using PCHIP on log bitrate versus PSNR.
 
 \section{Conclusion}
 \label{sec:conclusion}
-\todo{2--4 sentences: what you built, what you found, what you would do next with more
-time/compute.}
+We trained five compact scale-hyperprior models and observed average bitrate savings over JPEG on both benchmarks. The clearest use case is storage below about 0.5 bpp where CPU latency is acceptable. Next we would repeat timing on one host, replicate B2 and C2 with a second seed, and test $M=96$ only if the high-rate gap persists.
 
 \section*{Individual Contributions}
 \label{sec:contributions}
-\todo{One sentence per student stating their primary contributions, consistent with
-the peer-evaluation form submitted separately.}
+\textbf{Mohamed Abdelazeem} developed the training and bitstream pipeline, trained the original baseline and investigated model configurations through Optuna and the CPU grid.
 
+\textbf{Zeyad Tarek} implemented the evaluation workflow, ran the GPU width and bitrate experiments, and analyzed the Kodak and CLIC results, including BD metrics and uncertainty.
+
+\begingroup\small\setlength{\bibsep}{3pt}
 \bibliographystyle{unsrtnat}
 \bibliography{references}
-
+\endgroup
+\clearpage
 \appendix
+\setlength{\intextsep}{8pt}
+\setlength{\textfloatsep}{8pt}
+\captionsetup{font=small,skip=4pt}
+\small
 \section{Additional Results}
 \label{sec:appendix}
-\todo{Optional: extra qualitative examples, full hyperparameter tables, or results
-that did not fit in the main body.}
+\subsection{Kodak-24}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.93\linewidth]{figures/kodak.pdf}
+\caption{Kodak-24. Circles show learned models and squares show JPEG quality settings. The axes focus on the model range. Higher and further left is better.}
+\end{figure}
+\begin{table}[!htbp]
+\centering
+\caption{Kodak-24. Measured JPEG quality nearest in mean bpp. File sizes differ. PSNR is in dB.}
+\begin{grid}{lrrrrrrrr}
+\multicolumn{5}{c}{Learned model}&\multicolumn{4}{c}{JPEG}\\
+\cmidrule(lr){1-5}\cmidrule(lr){6-9}
+Run&$\lambda$&bpp&PSNR&MS-SSIM&Quality&bpp&PSNR&MS-SSIM\\\midrule
+C1&0.0035&0.2442&27.80&0.9371&Q5&0.2212&23.85&0.8071\\
+A2&0.0067&0.3371&28.62&0.9539&Q10&0.3266&26.67&0.8942\\
+B1&0.0130&0.4602&29.20&0.9632&Q15&0.4231&28.14&0.9276\\
+B2&0.0250&0.5606&29.53&0.9686&Q25&0.5877&29.89&0.9561\\
+C2&0.0483&0.6703&29.65&0.9718&Q30&0.6598&30.49&0.9632\\
+\end{grid}
+\end{table}
+\begin{table}[!htbp]
+\centering
+\caption{Kodak-24. Model minus JPEG at equal mean bpp, using linear interpolation within the listed quality interval. Positive differences favor the model.}
+\begin{grid}{llrrrrr}
+Run&JPEG interval&bpp&$\Delta$PSNR (dB)&$\Delta$MS-SSIM&PSNR wins&MS wins\\\midrule
+C1&Q5--Q10&0.2442&+3.33&+0.1110&15/15&15/15\\
+A2&Q10--Q15&0.3371&+1.79&+0.0560&24/24&24/24\\
+B1&Q15--Q20&0.4602&+0.62&+0.0278&21/24&24/24\\
+B2&Q20--Q25&0.5606&-0.11&+0.0161&7/24&24/24\\
+C2&Q30--Q40&0.6703&-0.92&+0.0079&0/24&24/24\\
+\end{grid}
+\end{table}
 
+Wins compare each image separately. We exclude images outside the JPEG rate range from the denominator. MS denotes MS-SSIM.
+
+A2 uses 0.3371 bpp, between Q10 and Q15. At that bitrate, interpolated JPEG reaches 26.83 dB. A2 reaches 28.62 dB, a gain of 1.79 dB.
+
+\textbf{Where the result reverses.} At C2, JPEG leads by 0.92 dB at equal mean rate. None of the 24 images showed a PSNR win for C2, yet every image showed an MS-SSIM win. 
+\clearpage
+\subsection{CLIC Professional}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.93\linewidth]{figures/clic.pdf}
+\caption{CLIC Professional. Circles show learned models and squares show JPEG quality settings. The axes focus on the model range. Higher and further left is better.}
+\end{figure}
+\begin{table}[!htbp]
+\centering
+\caption{CLIC Professional. Measured JPEG quality nearest in mean bpp. File sizes differ. PSNR is in dB.}
+\begin{grid}{lrrrrrrrr}
+\multicolumn{5}{c}{Learned model}&\multicolumn{4}{c}{JPEG}\\
+\cmidrule(lr){1-5}\cmidrule(lr){6-9}
+Run&$\lambda$&bpp&PSNR&MS-SSIM&Quality&bpp&PSNR&MS-SSIM\\\midrule
+C1&0.0035&0.1871&29.95&0.9479&Q5&0.1921&25.06&0.8331\\
+A2&0.0067&0.2565&30.70&0.9599&Q10&0.2693&28.16&0.9041\\
+B1&0.0130&0.3612&31.40&0.9670&Q15&0.3399&29.71&0.9330\\
+B2&0.0250&0.4509&31.91&0.9714&Q25&0.4623&31.43&0.9568\\
+C2&0.0483&0.5587&32.12&0.9740&Q30&0.5174&32.01&0.9631\\
+\end{grid}
+\end{table}
+\begin{table}[!htbp]
+\centering
+\caption{CLIC Professional. Model minus JPEG at equal mean bpp, using linear interpolation within the listed quality interval. Positive differences favor the model.}
+\begin{grid}{llrrrrr}
+Run&JPEG interval&bpp&$\Delta$PSNR (dB)&$\Delta$MS-SSIM&PSNR wins&MS wins\\\midrule
+C1&Q3--Q5&0.1871&+5.29&+0.1262&25/25&25/25\\
+A2&Q5--Q10&0.2565&+3.06&+0.0676&32/33&33/33\\
+B1&Q15--Q20&0.3612&+1.35&+0.0289&39/41&40/41\\
+B2&Q20--Q25&0.4509&+0.61&+0.0162&29/41&40/41\\
+C2&Q30--Q40&0.5587&-0.25&+0.0078&14/41&36/41\\
+\end{grid}
+\end{table}
+
+Wins compare each image separately. We exclude images outside the JPEG rate range from the denominator. MS denotes MS-SSIM.
+
+C1 used 0.1871 bpp on CLIC, below its Kodak rate of 0.2442. Its 5.29 dB mean advantage uses the complete CLIC set. Only 25 images had an individual JPEG comparison within range.
+
+\textbf{A useful counterexample.} C2 narrowly beats the nearest measured setting, Q30, but uses more bits. At C2's actual rate, interpolation between Q30 and Q40 gives JPEG 32.37 dB. That puts JPEG 0.25 dB ahead of C2.
+\clearpage
+\subsection{Training duration and original baseline}
+\begin{table}[!htbp]
+\centering\small
+\caption{DIV2K validation at epochs 150 and 250.}\label{tab:duration}
+\begin{grid}{lrrrrr}
+&\multicolumn{2}{c}{Estimated bpp}&\multicolumn{2}{c}{PSNR proxy (dB)}&\\
+Run&E150&E250&E150&E250&MS-SSIM\\\midrule
+C1&0.3159&0.2929&25.56&25.78&---\\
+A2&0.4358&0.3973&26.20&26.43&---\\
+B1&0.5695&0.5343&26.21&26.93&---\\
+B2&0.6823&0.6501&26.37&27.19&---\\
+C2&0.7853&0.7742&26.68&27.24&---\\
+\end{grid}
+\end{table}
+All five runs improved on both validation measures. The PSNR proxy uses $-10\log_{10}$ of the mean normalized MSE. MS-SSIM was not logged on validation crops. Full-image tests use actual file lengths and mean individual PSNR.
+\begin{table}[!htbp]
+\centering\small
+\caption{Kodak results at matched $\lambda$. Gain is the change in PSNR (dB) from the original model to the final model.}\label{tab:original}
+\begin{grid}{lrrrrrrrr}
+Pair&$\lambda$&Base bpp&PSNR&MS-SSIM&New bpp&PSNR&MS-SSIM&Gain (dB)\\\midrule
+1 / C1&0.0035&0.2402&27.13&0.9318&0.2442&27.80&0.9371&+0.67\\
+2 / A2&0.0067&0.3392&27.41&0.9436&0.3371&28.62&0.9539&+1.21\\
+3 / B1&0.0130&0.5182&28.55&0.9583&0.4602&29.20&0.9632&+0.65\\
+4 / B2&0.0250&0.7056&29.12&0.9659&0.5606&29.53&0.9686&+0.41\\
+5 / C2&0.0483&0.7960&28.52&0.9643&0.6703&29.65&0.9718&+1.13\\
+\end{grid}
+\end{table}
+\subsection{Computational cost}
+\begin{table}[!htbp]
+\centering\small
+\caption{Kodak CPU measurements per image. PSNR is in dB.}\label{tab:cost}
+\begin{grid}{llrrrrr}
+Session&Codec&bpp&PSNR&MS-SSIM&Encode (ms)&Decode (ms)\\\midrule
+1&JPEG Q10&0.3266&26.67&0.8942&1.39&1.76\\
+1&A2&0.3371&28.62&0.9539&391.07&460.13\\
+1&B1&0.4602&29.20&0.9632&401.94&472.48\\
+1&B2&0.5606&29.53&0.9686&402.82&473.17\\\midrule
+2&JPEG Q5&0.2212&23.85&0.8071&1.28&1.68\\
+2&JPEG Q10&0.3266&26.67&0.8942&1.32&1.71\\
+2&C1&0.2442&27.80&0.9371&381.70&447.16\\
+2&C2&0.6703&29.65&0.9718&387.16&447.91\\
+\end{grid}
+\end{table}
+CPU means from two sessions with two PyTorch threads. One warm-up per codec, then one timed pass per image, excluding disk and metrics. Compare within sessions. All five means fell below the 750 ms target. A repeated single-machine CPU/GPU profile remains pending.
+
+Each checkpoint has 3,097,155 learned parameters, about 12.39 MB of FP32 weights excluding buffers. For Kodak, we estimate 32,686 encode and 32,051 decode multiply-accumulates per pixel. We count weights per convolution output or transposed convolution input, plus $N^2$ channel mixing per normalization site. Encoding also reconstructs scales. These estimates exclude nonlinearities, entropy coding and memory traffic.
+
+\href{https://github.com/MohamedAbdelAzeem/Digial_Image_Processing_Project_CSE681/tree/51c0863}{Project code 51c0863}\quad / \quad \href{https://github.com/MohamedAbdelAzeem/Digial_Image_Processing_Project_CSE681/blob/c052dbf/results/CSE681_Trial_Logs.zip}{Training histories and per-image evaluation records, c052dbf}
 \end{document}
