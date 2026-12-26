@@ -1,0 +1,18 @@
+{
+  "cpu": "model name\t: Intel(R) Xeon(R) CPU @ 2.00GHz",
+  "gpu": "Tesla T4",
+  "torch": "2.8.0+cu126",
+  "vision": "0.23.0+cu126",
+  "cuda": "12.6",
+  "pillow": "13.0.0",
+  "compressai": "1.2.8",
+  "python": "3.11.17",
+  "threads": 2,
+  "repeats": 3,
+  "warmups": 2,
+  "revision": "51c0863",
+  "errors": [],
+  "cuda_path": "Hybrid: g_a and g_s on CUDA, hyperprior and entropy on CPU",
+  "completed_settings": 30,
+  "status": "COMPLETE"
+}
