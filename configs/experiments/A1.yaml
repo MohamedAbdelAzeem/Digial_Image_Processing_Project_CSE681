@@ -1,0 +1,14 @@
+# DIV2K width screen. Rank the median validation loss at epochs 48–50.
+num_channels: 112
+latent_channels: 32
+lmbda: 0.0067
+learning_rate: 1.0e-4
+aux_learning_rate: 1.0e-3
+max_grad_norm: 1.0
+crop_size: 256
+seed: 0
+batch_size: 8
+max_steps: null
+max_epochs: 50
+num_workers: 2
+device: cuda
